@@ -42,6 +42,15 @@ jobs:
         with:
           path: ours
           fetch-depth: 1
+      - name: patch series order is enforced (0003 refuses to apply before 0002)
+        # Sen's round 1 on #8 (4): 0003's hunk sits on 0002's `next` line, so on the pristine checkout `git apply
+        # --check` must FAIL; if it ever passes, the series order has stopped being a property of the patches.
+        run: |
+          set -o pipefail
+          if git -C calcom apply --check ours/patches/0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch 2>/dev/null; then
+            echo "patch 0003 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
+          fi
+          echo "0003 refuses to apply before 0002: series order holds"
       - name: apply source patches
         id: patches
         run: |
@@ -71,10 +80,16 @@ jobs:
           grep -q '^"next@npm:15.5.28":' yarn.lock || { echo "yarn.lock does not resolve next to 15.5.28 after the refresh" >&2; exit 1; }
           ! grep -q '^"next@npm:15.5.4":' yarn.lock || { echo "a next@15.5.4 entry survived the resolution" >&2; exit 1; }
           # patch 0003 (2026-11-28, fleetwatch CVE-2026-25896 + 25128/26278/33036 on calcom-app-1): the top-level
-          # fast-xml-parser (^5.0.8 -> 5.2.5 at bf89991) goes to 5.5.6 and @aws-sdk/core's nested 4.4.1 to 4.5.5
+          # fast-xml-parser (^5.0.8 -> 5.2.5 in the 20261127 image; 5.3.2 in v5.9.10's lock) goes to 5.5.6 and
+          # @aws-sdk/core's nested 4.4.1 to 4.5.5. Yarn Berry applies the FIRST matching resolution, so the scoped
+          # @aws-sdk/core/fast-xml-parser line precedes the bare one in the patch (Sen's round 1 on #8); the asserts
+          # below are what catches the wrong order (the bare pin would win and 4.5.5 would never appear).
+          set -o pipefail
           grep -q '^"fast-xml-parser@npm:5.5.6":' yarn.lock || { echo "yarn.lock does not resolve fast-xml-parser to 5.5.6 after the refresh" >&2; exit 1; }
           grep -q '^"fast-xml-parser@npm:4.5.5":' yarn.lock || { echo "yarn.lock does not resolve @aws-sdk/core's fast-xml-parser to 4.5.5 after the refresh" >&2; exit 1; }
-          ! grep -qE '^"fast-xml-parser@npm:(4\.4\.1|5\.2\.5|\^5\.0\.8)":' yarn.lock || { echo "a vulnerable fast-xml-parser entry survived the resolution" >&2; exit 1; }
+          bad=$(grep -cE '^"fast-xml-parser@npm:(4\.4\.1|5\.2\.5|5\.3\.2|\^5\.0\.8)":' yarn.lock || true)
+          [ "$bad" = 0 ] || { echo "$bad vulnerable fast-xml-parser entries survived the resolution:" >&2; grep -nE '^"fast-xml-parser@npm:' yarn.lock >&2; exit 1; }
+          echo "fast-xml-parser resolved: $(grep -cE '^"fast-xml-parser@npm:' yarn.lock) entries, 0 vulnerable"
       - name: cal.com version from the submodule
         id: ver
         env:
@@ -85,6 +100,9 @@ jobs:
           [[ "$RN" =~ ^[0-9]{2}(-[a-z]+)?$ ]] || { echo "runner_node must look like 22 or 22-bookworm" >&2; exit 1; }
           v=$(python3 -c 'import json;print(json.load(open("calcom/apps/web/package.json"))["version"])')
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "stamp=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"; echo "cal.com $v (docker tag $DT)"
+          # patches/README.md lists 3 patches; the tag suffix is -p<applied count>, so an applied count other than 3
+          # means a patch was skipped or a fourth landed without this line moving: refuse rather than mint -p2 or -p4
+          [ "${PC:-0}" = 3 ] || { echo "expected 3 patches applied (-p3), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
           sfx=""; [ "$RN" != "18" ] && sfx="-node$RN"; [ "${PC:-0}" != "0" ] && sfx="$sfx-p$PC"; echo "suffix=$sfx" >> "$GITHUB_OUTPUT"
       - name: arm64 fixes to the unmodified Dockerfile (no source change)
         # 1st run 2026-11-03 (run 41682735370) failed at `yarn … @calcom/web run build` with "command not found: turbo":
