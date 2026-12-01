@@ -51,6 +51,11 @@ jobs:
             echo "patch 0003 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
           fi
           echo "0003 refuses to apply before 0002: series order holds"
+          # 0004's hunk sits on 0003's fast-xml-parser lines (row 30a2aeb4), so it too must refuse the pristine tree
+          if git -C calcom apply --check ours/patches/0004-cross-spawn-6.0.10-7.1.2-cve-2026-137199.patch 2>/dev/null; then
+            echo "patch 0004 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
+          fi
+          echo "0004 refuses to apply before 0003: series order holds"
       - name: apply source patches
         id: patches
         run: |
@@ -90,6 +95,14 @@ jobs:
           bad=$(grep -cE '^"fast-xml-parser@npm:(4\.4\.1|5\.2\.5|5\.3\.2|\^5\.0\.8)":' yarn.lock || true)
           [ "$bad" = 0 ] || { echo "$bad vulnerable fast-xml-parser entries survived the resolution:" >&2; grep -nE '^"fast-xml-parser@npm:' yarn.lock >&2; exit 1; }
           echo "fast-xml-parser resolved: $(grep -cE '^"fast-xml-parser@npm:' yarn.lock) entries, 0 vulnerable"
+          # patch 0004 (2026-12-01, fleetwatch CVE-2026-137199 CRITICAL on calcom-app-1, row 30a2aeb4): bf89991's lock has
+          # cross-spawn 6.0.6 (^6.0.5, only from npm-run-all), 7.0.3 and 7.0.6; fixed in 6.0.10 and 7.1.2 (same deps and
+          # engines as the versions they replace). The scoped npm-run-all line precedes the bare one, as in 0003.
+          grep -q '^"cross-spawn@npm:7.1.2":' yarn.lock || { echo "yarn.lock does not resolve cross-spawn to 7.1.2 after the refresh" >&2; exit 1; }
+          grep -q '^"cross-spawn@npm:6.0.10":' yarn.lock || { echo "yarn.lock does not resolve npm-run-all's cross-spawn to 6.0.10 after the refresh" >&2; exit 1; }
+          bad=$(grep -E '^"cross-spawn@npm:' yarn.lock | grep -cvE '^"cross-spawn@npm:(7\.1\.2|6\.0\.10)":' || true)
+          [ "$bad" = 0 ] || { echo "$bad cross-spawn entries other than 6.0.10 / 7.1.2 survived the resolution:" >&2; grep -nE '^"cross-spawn@npm:' yarn.lock >&2; exit 1; }
+          echo "cross-spawn resolved: $(grep -cE '^"cross-spawn@npm:' yarn.lock) entries, all 6.0.10 / 7.1.2"
       - name: cal.com version from the submodule
         id: ver
         env:
@@ -100,9 +113,9 @@ jobs:
           [[ "$RN" =~ ^[0-9]{2}(-[a-z]+)?$ ]] || { echo "runner_node must look like 22 or 22-bookworm" >&2; exit 1; }
           v=$(python3 -c 'import json;print(json.load(open("calcom/apps/web/package.json"))["version"])')
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "stamp=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"; echo "cal.com $v (docker tag $DT)"
-          # patches/README.md lists 3 patches; the tag suffix is -p<applied count>, so an applied count other than 3
-          # means a patch was skipped or a fourth landed without this line moving: refuse rather than mint -p2 or -p4
-          [ "${PC:-0}" = 3 ] || { echo "expected 3 patches applied (-p3), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
+          # patches/README.md lists 4 patches; the tag suffix is -p<applied count>, so an applied count other than 4
+          # means a patch was skipped or a fifth landed without this line moving: refuse rather than mint -p3 or -p5
+          [ "${PC:-0}" = 4 ] || { echo "expected 4 patches applied (-p4), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
           sfx=""; [ "$RN" != "18" ] && sfx="-node$RN"; [ "${PC:-0}" != "0" ] && sfx="$sfx-p$PC"; echo "suffix=$sfx" >> "$GITHUB_OUTPUT"
       - name: arm64 fixes to the unmodified Dockerfile (no source change)
         # 1st run 2026-11-03 (run 41682735370) failed at `yarn … @calcom/web run build` with "command not found: turbo":
@@ -137,10 +150,19 @@ jobs:
                    " && find /calcom -type d \\( -path '*/node_modules/vite' -o -path '*/node_modules/vitest' -o -path '*/node_modules/vite-node' \\) -prune -print -exec rm -rf {} +"
                    " && test -z \"$(find /calcom -type d -path '*/node_modules/vite' -print -quit)\""
                    " && du -sh /calcom\n")
-          s = s.replace(anchor, prune + anchor + "RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y -qq upgrade && apt-get -y -qq purge openssh-client && apt-get -y -qq autoremove && rm -rf /var/lib/apt/lists/* && ! command -v ssh\n", 1)
+          # npm's own bundled cross-spawn 7.0.6 in the runner's node image (CVE-2026-137199, row 30a2aeb4): no npm release
+          # bundles a fixed one yet (npm 12.2.3 / 11.21.3 / 10.9.11 of 2026-11-18 all lock 7.0.6), and patch 0004's yarn
+          # resolutions cannot reach it. Swap it in place for 7.1.2 (a patch release with the same dependencies and engines;
+          # `npm pack` checks the registry integrity), assert the version, and prove npx still runs (start.sh uses it).
+          npm_cs = ("RUN d=/usr/local/lib/node_modules/npm/node_modules/cross-spawn && test -f $d/package.json"
+                    " && t=$(mktemp -d) && (cd $t && npm pack --silent cross-spawn@7.1.2 >/dev/null)"
+                    " && rm -rf $d && mkdir $d && tar -xzf $t/cross-spawn-7.1.2.tgz -C $d --strip-components=1 && rm -rf $t"
+                    " && test \"$(node -p \"require('$d/package.json').version\")\" = 7.1.2 && npx --version\n")
+          s = s.replace(anchor, prune + anchor + "RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y -qq upgrade && apt-get -y -qq purge openssh-client && apt-get -y -qq autoremove && rm -rf /var/lib/apt/lists/* && ! command -v ssh\n" + npm_cs, 1)
           open("Dockerfile", "w").write(s); print("builder-two: build-only prune added; runner stage: apt upgrade added")
           PY
           grep -q '^RUN rm -rf apps/web/.next/standalone' Dockerfile || { echo "prune not applied" >&2; exit 1; }
+          grep -q 'npm pack --silent cross-spawn@7.1.2' Dockerfile || { echo "npm's cross-spawn swap not applied" >&2; exit 1; }
           [[ "$RN" =~ ^[0-9]{2}(-[a-z]+)?$ ]] || { echo "bad runner_node" >&2; exit 1; }
           if [ "$RN" != "18" ]; then
             sed -i "s|^FROM node:18 AS runner$|FROM node:$RN AS runner|" Dockerfile
@@ -191,6 +213,22 @@ jobs:
           "$t/trivy" image --quiet --scanners vuln --list-all-pkgs --format json -o "$t/scan.json" calcom-arm64:gate
           curl -sSfL https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$t/kev.json"
           python3 _gate/.github/kev_gate.py "$t/scan.json" "$t/kev.json" _gate/kev-allow.txt --image-id "$img" --require-pkg next --require-min next=15.5.28 --require-class os-pkgs --require-class lang-pkgs --exclude-path '*/packages/platform/examples/*'
+          # row 30a2aeb4: every scanned cross-spawn copy is 6.0.10 or 7.1.2 (patch 0004 + npm's swap), at least one copy is
+          # seen (so an empty package list cannot pass), and the scan reports no CVE-2026-137199
+          python3 - "$t/scan.json" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          copies, hits = [], 0
+          for r in doc.get("Results") or []:
+              for p in r.get("Packages") or []:
+                  if p.get("Name") == "cross-spawn":
+                      copies.append((p.get("Version"), p.get("FilePath") or r.get("Target")))
+              hits += sum(1 for v in r.get("Vulnerabilities") or [] if v.get("VulnerabilityID") == "CVE-2026-137199")
+          bad = [c for c in copies if c[0] not in ("6.0.10", "7.1.2")]
+          print(f"cross-spawn: {len(copies)} copies, {len(bad)} outside 6.0.10/7.1.2, CVE-2026-137199 findings {hits}")
+          for c in bad: print("  ", *c)
+          sys.exit(0 if copies and not bad and hits == 0 else 1)
+          PY
           echo "GATED_ID=$img" >> "$GITHUB_ENV"
       - name: push the scanned image (re-tag, no rebuild)
         env:
