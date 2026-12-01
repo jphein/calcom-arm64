@@ -153,7 +153,9 @@ jobs:
           # npm's own bundled cross-spawn 7.0.6 in the runner's node image (CVE-2026-137199, row 30a2aeb4): no npm release
           # bundles a fixed one yet (npm 12.2.3 / 11.21.3 / 10.9.11 of 2026-11-18 all lock 7.0.6), and patch 0004's yarn
           # resolutions cannot reach it. Swap it in place for 7.1.2 (a patch release with the same dependencies and engines;
-          # `npm pack` checks the registry integrity), assert the version, and prove npx still runs (start.sh uses it).
+          # `npm pack` checks the registry integrity), assert the version, and prove npx still runs. This is the RUNNER stage, so it patches the npm
+          # shipped in the published image (not this build host's). npm stays in the runtime image because calcom/docker's
+          # scripts/start.sh runs `npx prisma migrate deploy` and `npx ts-node … seed-app-store.ts` on every start.
           npm_cs = ("RUN d=/usr/local/lib/node_modules/npm/node_modules/cross-spawn && test -f $d/package.json"
                     " && t=$(mktemp -d) && (cd $t && npm pack --silent cross-spawn@7.1.2 >/dev/null)"
                     " && rm -rf $d && mkdir $d && tar -xzf $t/cross-spawn-7.1.2.tgz -C $d --strip-components=1 && rm -rf $t"
@@ -213,22 +215,24 @@ jobs:
           "$t/trivy" image --quiet --scanners vuln --list-all-pkgs --format json -o "$t/scan.json" calcom-arm64:gate
           curl -sSfL https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$t/kev.json"
           python3 _gate/.github/kev_gate.py "$t/scan.json" "$t/kev.json" _gate/kev-allow.txt --image-id "$img" --require-pkg next --require-min next=15.5.28 --require-class os-pkgs --require-class lang-pkgs --exclude-path '*/packages/platform/examples/*'
-          # row 30a2aeb4: every scanned cross-spawn copy is 6.0.10 or 7.1.2 (patch 0004 + npm's swap), at least one copy is
-          # seen (so an empty package list cannot pass), and the scan reports no CVE-2026-137199
-          python3 - "$t/scan.json" <<'PY'
-          import json, sys
-          doc = json.load(open(sys.argv[1]))
-          copies, hits = [], 0
-          for r in doc.get("Results") or []:
-              for p in r.get("Packages") or []:
-                  if p.get("Name") == "cross-spawn":
-                      copies.append((p.get("Version"), p.get("FilePath") or r.get("Target")))
-              hits += sum(1 for v in r.get("Vulnerabilities") or [] if v.get("VulnerabilityID") == "CVE-2026-137199")
-          bad = [c for c in copies if c[0] not in ("6.0.10", "7.1.2")]
-          print(f"cross-spawn: {len(copies)} copies, {len(bad)} outside 6.0.10/7.1.2, CVE-2026-137199 findings {hits}")
-          for c in bad: print("  ", *c)
-          sys.exit(0 if copies and not bad and hits == 0 else 1)
-          PY
+          # row 30a2aeb4 (Sen's round 1 on #9, 7318214352): enumerate EVERY node_modules/cross-spawn/package.json in the built
+          # image itself, not the scanner's list (an unreported copy, or a result with no Packages key, must not pass). Fails on
+          # any version other than 6.0.10 / 7.1.2, on zero copies, and on any find/node error. Then the scan must report no
+          # CVE-2026-137199. A copy bundled into a webpack chunk (no package.json) is outside what this can see.
+          cat > "$t/cs-enum.sh" <<'SH'
+          set -euo pipefail
+          find / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list
+          n=0; bad=0
+          while IFS= read -r -d '' f; do
+            v=$(node -p 'require(process.argv[1]).version' "$f")
+            n=$((n+1)); case "$v" in 6.0.10|7.1.2) echo "ok  $v $f";; *) echo "BAD $v $f"; bad=$((bad+1));; esac
+          done < /tmp/cs.list
+          echo "cross-spawn in the image: $n copies, $bad outside 6.0.10/7.1.2"
+          [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]
+          SH
+          docker run --rm --user 0 --entrypoint /bin/bash -v "$t/cs-enum.sh:/cs-enum.sh:ro" calcom-arm64:gate /cs-enum.sh
+          hits=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for r in d["Results"] for v in (r.get("Vulnerabilities") or []) if v["VulnerabilityID"]=="CVE-2026-137199"))' "$t/scan.json")
+          echo "scan: CVE-2026-137199 findings $hits"; [ "$hits" = 0 ] || exit 1
           echo "GATED_ID=$img" >> "$GITHUB_ENV"
       - name: push the scanned image (re-tag, no rebuild)
         env:
