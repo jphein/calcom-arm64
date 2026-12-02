@@ -45,22 +45,37 @@ jobs:
       - name: patch series order is enforced (0003 refuses to apply before 0002)
         # Sen's round 1 on #8 (4): 0003's hunk sits on 0002's `next` line, so on the pristine checkout `git apply
         # --check` must FAIL; if it ever passes, the series order has stopped being a property of the patches.
+        # xreview round 1 on #10 (2026-12-02): until then this step passed `ours/patches/…` to `git -C calcom`, a path
+        # RELATIVE TO THE cal.com CHECKOUT that does not exist there, so every "refuses to apply" was a missing-file error
+        # read as success (vacuous since #8). Now: absolute paths, the file must exist, and only git's own "patch does not
+        # apply" counts as a refusal; any other failure is an error. And a refusal of the pristine tree proves only that
+        # something is missing, so the predecessor state is tested too: 0004 against 0002+0003 (applies), 0005 against
+        # 0002+0003 (refuses) and 0002+0003+0004 (applies), on a scratch git repo of the one file these patches touch.
+        env:
+          P: ${{ github.workspace }}/ours/patches
         run: |
-          set -o pipefail
-          if git -C calcom apply --check ours/patches/0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch 2>/dev/null; then
-            echo "patch 0003 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
-          fi
-          echo "0003 refuses to apply before 0002: series order holds"
-          # 0004's hunk sits on 0003's fast-xml-parser lines (row 30a2aeb4), so it too must refuse the pristine tree
-          if git -C calcom apply --check ours/patches/0004-cross-spawn-6.0.10-7.1.2-cve-2026-137199.patch 2>/dev/null; then
-            echo "patch 0004 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
-          fi
-          echo "0004 refuses to apply before 0003: series order holds"
-          # 0005's hunk sits on 0004's cross-spawn lines (CVE-2026-140004), so it too must refuse the pristine tree
-          if git -C calcom apply --check ours/patches/0005-websocket-driver-0.8.3-cve-2026-140004.patch 2>/dev/null; then
-            echo "patch 0005 applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1
-          fi
-          echo "0005 refuses to apply before 0004: series order holds"
+          set -euo pipefail
+          refuses() {   # refuses <tree> <patch>: 0 when git says the patch does not apply; 1 when it applies; exit 1 on anything else
+            local out; test -f "$2" || { echo "missing patch file $2" >&2; exit 1; }
+            if out=$(git -C "$1" apply --check "$2" 2>&1); then return 1; fi
+            grep -qE 'patch does not apply|does not match index|No such file or directory: .*package.json' <<<"$out" || { echo "git apply --check on $(basename "$2") failed for another reason: $out" >&2; exit 1; }
+            return 0
+          }
+          p2=$P/0002-next-15.5.28-image-optimizer-rce.patch; p3=$P/0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch
+          p4=$P/0004-cross-spawn-6.0.10-7.1.2-cve-2026-137199.patch; p5=$P/0005-websocket-driver-0.8.3-cve-2026-140004.patch
+          for p in "$p3" "$p4" "$p5"; do
+            refuses calcom "$p" || { echo "patch $(basename "$p") applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1; }
+            echo "$(basename "$p" | cut -c1-4) refuses the pristine tree"
+          done
+          # predecessor states, on a scratch repo holding package.json alone (0002..0005 touch only that file)
+          t=$(mktemp -d); mkdir "$t/s"; cp calcom/package.json "$t/s/"; git -C "$t/s" init -q; git -C "$t/s" add package.json; git -C "$t/s" -c user.name=ci -c user.email=ci@local commit -qm base
+          git -C "$t/s" apply "$p2"; git -C "$t/s" apply "$p3"
+          refuses "$t/s" "$p4" && { echo "0004 refuses the tree after 0002+0003: its context is not 0003's" >&2; exit 1; }
+          refuses "$t/s" "$p5" || { echo "0005 applies after 0002+0003, before 0004: the series order is not a property of the patches" >&2; exit 1; }
+          echo "0005 refuses the tree before 0004: series order holds"
+          git -C "$t/s" apply "$p4"
+          refuses "$t/s" "$p5" && { echo "0005 refuses the tree after 0004: its context is not 0004's" >&2; exit 1; }
+          git -C "$t/s" apply "$p5"; echo "0004 applies after 0003, 0005 applies after 0004: series order holds"; rm -rf "$t"
       - name: apply source patches
         id: patches
         run: |
@@ -112,10 +127,14 @@ jobs:
           # websocket-driver, 0.7.4 (descriptor >=0.5.1, from faye-websocket <- faye <- jsforce / @jsforce/jsforce-node, the
           # Salesforce app's streaming client). Fixed in 0.8.0; 0.8.3 is pinned (same dependencies and engines as 0.8.0; 0.8.1
           # to 0.8.3 only cap what the driver buffers). Its dependency websocket-extensions moves >=0.1.1 -> >=0.2.0 with it.
-          grep -q '^"websocket-driver@npm:0.8.3":' yarn.lock || { echo "yarn.lock does not resolve websocket-driver to 0.8.3 after the refresh" >&2; exit 1; }
-          bad=$(grep -E '^"websocket-driver@npm:' yarn.lock | grep -cvE '^"websocket-driver@npm:0\.8\.3":' || true)
-          [ "$bad" = 0 ] || { echo "$bad websocket-driver entries other than 0.8.3 survived the resolution:" >&2; grep -nE '^"websocket-driver@npm:' yarn.lock >&2; exit 1; }
-          echo "websocket-driver resolved: $(grep -cE '^"websocket-driver@npm:' yarn.lock) entry, 0.8.3"
+          # Every lock entry whose header names websocket-driver under ANY protocol (npm:, patch:, file:, a grouped header
+          # whose first descriptor is another range) is read with its `version:` line (xreview round 1 on #10, point 3:
+          # a header-shape grep sees only the plain `"websocket-driver@npm:` form); at least one entry, all 0.8.3.
+          wsd=$(awk '/^"?websocket-driver@/ { h=$0; while ((getline line) > 0) { if (line ~ /^  version: /) { split(line, a, " "); print a[2] " " h; break } } }' yarn.lock)
+          [ -n "$wsd" ] || { echo "yarn.lock has no websocket-driver entry after the refresh" >&2; exit 1; }
+          bad=$(grep -cv '^0\.8\.3 ' <<<"$wsd" || true)
+          [ "$bad" = 0 ] || { echo "$bad websocket-driver entries other than 0.8.3 survived the resolution:" >&2; printf '%s\n' "$wsd" >&2; exit 1; }
+          echo "websocket-driver resolved: $(grep -c . <<<"$wsd") entry, 0.8.3: $(cut -d' ' -f2- <<<"$wsd" | paste -sd';')"
       - name: cal.com version from the submodule
         id: ver
         env:
@@ -234,7 +253,7 @@ jobs:
           # CVE-2026-137199. A copy bundled into a webpack chunk (no package.json) is outside what this can see.
           cat > "$t/cs-enum.sh" <<'SH'
           set -euo pipefail
-          find / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
@@ -247,10 +266,12 @@ jobs:
           hits=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for r in d["Results"] for v in (r.get("Vulnerabilities") or []) if v["VulnerabilityID"]=="CVE-2026-137199"))' "$t/scan.json")
           echo "scan: CVE-2026-137199 findings $hits"; [ "$hits" = 0 ] || exit 1
           # patch 0005 (row 316aeb9f): the same enumeration for websocket-driver, every node_modules copy in the image must be
-          # 0.8.3 (one is expected: faye-websocket's), and the scan must report no CVE-2026-140004
+          # 0.8.3 (one is expected: faye-websocket's), and the scan must report no CVE-2026-140004. `find -L` follows a
+          # symlinked package dir or manifest (xreview round 1 on #10, point 4); the assurance is ORDINARY PACKAGE MANIFESTS:
+          # a copy bundled into a JavaScript chunk, or laid out without a node_modules/<name>/package.json, is outside it.
           cat > "$t/wsd-enum.sh" <<'SH'
           set -euo pipefail
-          find / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
