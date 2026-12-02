@@ -277,14 +277,26 @@ jobs:
           # CVE-2026-137199. A copy bundled into a webpack chunk (no package.json) is outside what this can see.
           cat > "$t/cs-enum.sh" <<'SH'
           set -euo pipefail
-          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list 2> /tmp/cs.err || true
-          # `find -L` on a stock image meets symlink cycles (bookworm: /usr/bin/X11 -> . and /bin -> usr/bin): GNU find reports
-          # each as "File system loop detected", does not re-enter it (the real path is still walked) and exits 1, which under
-          # set -e ended this script before a single manifest was read (run 46918464960, 2026-12-02). -prune cannot help: the
-          # walker reports the cycle before any predicate runs. So the loop lines are the ONLY tolerated error; any other
-          # stderr line (permission, I/O, a dangling -L target) still fails the enumeration.
-          if grep -v 'File system loop detected' /tmp/cs.err | grep -q .; then cat /tmp/cs.err >&2; exit 1; fi
-          echo "find: $(grep -c 'File system loop detected' /tmp/cs.err) symlink loop(s) reported and skipped"
+          set +e
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list 2> /tmp/cs.err
+          frc=$?
+          set -e
+          # `find -L` on a stock bookworm image meets two symlink cycles, /usr/bin/X11 -> . and /bin -> usr/bin: GNU find prints
+          # one "File system loop detected" line per cycle, does not re-enter it, and exits 1; under set -e that ended this
+          # script before a single manifest was read (run 46918464960, 2026-12-02). -prune cannot help: the walker reports
+          # the cycle before any predicate runs. Tolerated: status 0 with no diagnostics, or status 1 where EVERY diagnostic
+          # line is one of those two stock cycle lines. Anything else fails the enumeration: any other line (a cycle inside
+          # a package tree could hide a matching pathname), a blank line, status 1 with no diagnostics (a truncated list),
+          # any other status. A dangling -L target is neither reported by find nor selected by -type f: a limit of this
+          # manifest-based check that predates this handling. (xreview round 1 on #11, points 1-4.)
+          stock='^find: File system loop detected; .{1,3}(/usr)?/bin/X11.{1,3} is part of the same file system loop as .{1,3}(/usr)?/bin.{1,3}\.$'
+          loops=$(grep -cE "$stock" /tmp/cs.err || true); other=$(grep -cvE "$stock" /tmp/cs.err || true)
+          case "$frc" in
+            0) [ "$loops$other" = 00 ] || { cat /tmp/cs.err >&2; echo "find: status 0 with diagnostics"; exit 1; } ;;
+            1) [ "$other" = 0 ] && [ "$loops" -gt 0 ] || { cat /tmp/cs.err >&2; echo "find: status 1 with $other non-stock diagnostic line(s), $loops stock cycle line(s)"; exit 1; } ;;
+            *) cat /tmp/cs.err >&2; echo "find: status $frc"; exit 1 ;;
+          esac
+          echo "find: status $frc, $loops stock symlink loop(s) skipped"
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
@@ -302,10 +314,19 @@ jobs:
           # a copy bundled into a JavaScript chunk, or laid out without a node_modules/<name>/package.json, is outside it.
           cat > "$t/wsd-enum.sh" <<'SH'
           set -euo pipefail
-          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list 2> /tmp/wsd.err || true
-          # same loop handling as cs-enum.sh above: only "File system loop detected" lines are tolerated.
-          if grep -v 'File system loop detected' /tmp/wsd.err | grep -q .; then cat /tmp/wsd.err >&2; exit 1; fi
-          echo "find: $(grep -c 'File system loop detected' /tmp/wsd.err) symlink loop(s) reported and skipped"
+          set +e
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list 2> /tmp/wsd.err
+          frc=$?
+          set -e
+          # same handling as cs-enum.sh above: only the two stock bookworm cycle lines are tolerated, with status 1.
+          stock='^find: File system loop detected; .{1,3}(/usr)?/bin/X11.{1,3} is part of the same file system loop as .{1,3}(/usr)?/bin.{1,3}\.$'
+          loops=$(grep -cE "$stock" /tmp/wsd.err || true); other=$(grep -cvE "$stock" /tmp/wsd.err || true)
+          case "$frc" in
+            0) [ "$loops$other" = 00 ] || { cat /tmp/wsd.err >&2; echo "find: status 0 with diagnostics"; exit 1; } ;;
+            1) [ "$other" = 0 ] && [ "$loops" -gt 0 ] || { cat /tmp/wsd.err >&2; echo "find: status 1 with $other non-stock diagnostic line(s), $loops stock cycle line(s)"; exit 1; } ;;
+            *) cat /tmp/wsd.err >&2; echo "find: status $frc"; exit 1 ;;
+          esac
+          echo "find: status $frc, $loops stock symlink loop(s) skipped"
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
