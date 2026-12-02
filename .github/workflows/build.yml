@@ -277,7 +277,14 @@ jobs:
           # CVE-2026-137199. A copy bundled into a webpack chunk (no package.json) is outside what this can see.
           cat > "$t/cs-enum.sh" <<'SH'
           set -euo pipefail
-          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/cross-spawn/package.json' -print0 > /tmp/cs.list 2> /tmp/cs.err || true
+          # `find -L` on a stock image meets symlink cycles (bookworm: /usr/bin/X11 -> . and /bin -> usr/bin): GNU find reports
+          # each as "File system loop detected", does not re-enter it (the real path is still walked) and exits 1, which under
+          # set -e ended this script before a single manifest was read (run 46918464960, 2026-12-02). -prune cannot help: the
+          # walker reports the cycle before any predicate runs. So the loop lines are the ONLY tolerated error; any other
+          # stderr line (permission, I/O, a dangling -L target) still fails the enumeration.
+          if grep -v 'File system loop detected' /tmp/cs.err | grep -q .; then cat /tmp/cs.err >&2; exit 1; fi
+          echo "find: $(grep -c 'File system loop detected' /tmp/cs.err) symlink loop(s) reported and skipped"
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
@@ -295,7 +302,10 @@ jobs:
           # a copy bundled into a JavaScript chunk, or laid out without a node_modules/<name>/package.json, is outside it.
           cat > "$t/wsd-enum.sh" <<'SH'
           set -euo pipefail
-          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list
+          find -L / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -path '*/node_modules/websocket-driver/package.json' -print0 > /tmp/wsd.list 2> /tmp/wsd.err || true
+          # same loop handling as cs-enum.sh above: only "File system loop detected" lines are tolerated.
+          if grep -v 'File system loop detected' /tmp/wsd.err | grep -q .; then cat /tmp/wsd.err >&2; exit 1; fi
+          echo "find: $(grep -c 'File system loop detected' /tmp/wsd.err) symlink loop(s) reported and skipped"
           n=0; bad=0
           while IFS= read -r -d '' f; do
             v=$(node -p 'require(process.argv[1]).version' "$f")
