@@ -56,9 +56,17 @@ jobs:
         run: |
           set -euo pipefail
           refuses() {   # refuses <tree> <patch>: 0 when git says the patch does not apply; 1 when it applies; exit 1 on anything else
-            local out; test -f "$2" || { echo "missing patch file $2" >&2; exit 1; }
-            if out=$(git -C "$1" apply --check "$2" 2>&1); then return 1; fi
-            grep -qE 'patch does not apply|does not match index|No such file or directory: .*package.json' <<<"$out" || { echo "git apply --check on $(basename "$2") failed for another reason: $out" >&2; exit 1; }
+            # (xreview round 2 on #10): a refusal is git's exit 1 with EVERY diagnostic line being a hunk-context failure of
+            # the one file this series touches, package.json ("error: patch failed: package.json:<line>" and "error:
+            # package.json: patch does not apply"); any other line (a second target, a missing file, a git error) is an error.
+            local out rc; test -f "$2" || { echo "missing patch file $2" >&2; exit 1; }
+            out=$(git -C "$1" apply --check "$2" 2>&1); rc=$?
+            [ "$rc" = 0 ] && return 1
+            [ "$rc" = 1 ] || { echo "git apply --check on $(basename "$2") exited $rc: $out" >&2; exit 1; }
+            [ -n "$out" ] || { echo "git apply --check on $(basename "$2") exited 1 without a diagnostic" >&2; exit 1; }
+            if grep -vqE '^error: (patch failed: package\.json:[0-9]+|package\.json: patch does not apply)$' <<<"$out"; then
+              echo "git apply --check on $(basename "$2") failed for another reason than package.json context:" >&2; printf '%s\n' "$out" >&2; exit 1
+            fi
             return 0
           }
           p2=$P/0002-next-15.5.28-image-optimizer-rce.patch; p3=$P/0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch
@@ -127,14 +135,30 @@ jobs:
           # websocket-driver, 0.7.4 (descriptor >=0.5.1, from faye-websocket <- faye <- jsforce / @jsforce/jsforce-node, the
           # Salesforce app's streaming client). Fixed in 0.8.0; 0.8.3 is pinned (same dependencies and engines as 0.8.0; 0.8.1
           # to 0.8.3 only cap what the driver buffers). Its dependency websocket-extensions moves >=0.1.1 -> >=0.2.0 with it.
-          # Every lock entry whose header names websocket-driver under ANY protocol (npm:, patch:, file:, a grouped header
-          # whose first descriptor is another range) is read with its `version:` line (xreview round 1 on #10, point 3:
-          # a header-shape grep sees only the plain `"websocket-driver@npm:` form); at least one entry, all 0.8.3.
-          wsd=$(awk '/^"?websocket-driver@/ { h=$0; while ((getline line) > 0) { if (line ~ /^  version: /) { split(line, a, " "); print a[2] " " h; break } } }' yarn.lock)
-          [ -n "$wsd" ] || { echo "yarn.lock has no websocket-driver entry after the refresh" >&2; exit 1; }
+          # The lock is read stanza by stanza (a stanza = a column-0 header ending in ':' and its indented lines). A stanza
+          # is websocket-driver's when ANY descriptor in its header, split on ", ", names the package: `websocket-driver@…`
+          # under any protocol, or an alias `<other>@npm:websocket-driver@…`. Each such stanza must carry exactly one
+          # `version:` line (a stanza without one is an error, never attributed to its neighbour), at least one stanza
+          # must exist, and every version must be 0.8.3 (xreview rounds 1 and 2 on #10: a first-descriptor grep and a
+          # boundary-less getline were both narrower than this). Shapes outside this (a header not ending in ':') fail.
+          cat > "$RUNNER_TEMP/wsd-lock.awk" <<'AWK'
+          function flush(   n, i, d, hit) {
+            if (!inst) return
+            n = split(hdr, d, ", ")
+            hit = 0
+            for (i = 1; i <= n; i++) { gsub(/^"|"$|:$/, "", d[i]); if (d[i] ~ /^websocket-driver@/ || d[i] ~ /@npm:websocket-driver@/) hit = 1 }
+            if (hit) { if (nver != 1) print "BADVER " nver " " hdr; else print ver " " hdr }
+          }
+          /^[^ \t#]/ { if ($0 !~ /:$/) { print "BADSHAPE " $0; next } flush(); hdr = $0; inst = 1; ver = ""; nver = 0; next }
+          inst && /^  version: / { ver = $2; nver++ }
+          END { flush() }
+          AWK
+          wsd=$(awk -f "$RUNNER_TEMP/wsd-lock.awk" yarn.lock)
+          if grep -qE '^(BADVER|BADSHAPE) ' <<<"$wsd"; then echo "yarn.lock stanza the websocket-driver check cannot read:" >&2; grep -E '^(BADVER|BADSHAPE) ' <<<"$wsd" >&2; exit 1; fi
+          [ -n "$wsd" ] || { echo "yarn.lock has no websocket-driver stanza after the refresh" >&2; exit 1; }
           bad=$(grep -cv '^0\.8\.3 ' <<<"$wsd" || true)
-          [ "$bad" = 0 ] || { echo "$bad websocket-driver entries other than 0.8.3 survived the resolution:" >&2; printf '%s\n' "$wsd" >&2; exit 1; }
-          echo "websocket-driver resolved: $(grep -c . <<<"$wsd") entry, 0.8.3: $(cut -d' ' -f2- <<<"$wsd" | paste -sd';')"
+          [ "$bad" = 0 ] || { echo "$bad websocket-driver stanzas other than 0.8.3 survived the resolution:" >&2; printf '%s\n' "$wsd" >&2; exit 1; }
+          echo "websocket-driver resolved: $(grep -c . <<<"$wsd") stanza(s), 0.8.3: $(cut -d' ' -f2- <<<"$wsd" | paste -sd';')"
       - name: cal.com version from the submodule
         id: ver
         env:
