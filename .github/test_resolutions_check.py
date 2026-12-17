@@ -61,6 +61,15 @@ run("an npm: alias value is refused", 1, with_("form-data@^4.0.0", "npm:form-dat
 run("a patch: value is refused", 1, with_("form-data@^4.0.0", "patch:form-data@4.0.7#./x.patch"), FD, says="not a plain x.y.z")
 run("a range that is not [~^]x.y.z is refused", 1, with_("form-data@^4.0.0", "4.0.7", drop=None) | {"form-data@4.x": "4.0.7"}, FD)
 run("a prerelease value is refused", 1, with_("form-data@^4.0.0", "4.0.7-rc.1"), FD, says="not a plain x.y.z")
+# xreview r3 on #12 (finding 1): an override of an npm ALIAS names neither checked package as its key target, so it
+# was skipped, and yarn would then write "fd@npm:form-data@4.0.7" for a 2.x consumer; lock_check line reads only the
+# replacement's range. Any key or value that reaches a checked package through npm: is refused.
+run("r3 f1: an alias key overridden to another form-data line is refused", 1, with_("fd", "npm:form-data@4.0.7"), FD, says="through an npm: alias")
+run("r3 f1: an alias key overridden on the SAME line is refused too (no line to hold)", 1, with_("fd", "npm:form-data@2.5.7"), FD, says="through an npm: alias")
+run("r3 f1: an alias descriptor key is refused", 1, with_("fd@npm:form-data@^2.5.0", "4.0.7"), FD, says="through an npm: alias")
+run("r3 f1: an xmldom alias override across 0.x minors is refused", 1, with_("xd", "npm:@xmldom/xmldom@0.8.15"), XD, says="through an npm: alias")
+run("r3 f1: a parent-path alias override is refused", 1, with_("jsdom/fd", "npm:form-data@4.0.7"), FD, says="through an npm: alias")
+run("r3 f1: an unrelated alias is not refused", 0, with_("my-lodash", "npm:lodash@4.17.21"), FD, XD)
 run("a package no key names is refused", 1, REAL, FD, "left-pad")
 run("no resolutions object is refused", 1, None, FD, raw=json.dumps({"name": "x"}))
 run("an unreadable package.json is refused", 1, None, FD, raw="{ not json")
