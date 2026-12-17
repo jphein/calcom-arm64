@@ -1,0 +1,10 @@
+# The patch series, in apply order (.github/apply_patches.sh). Every patch in this directory is listed here, and
+# each line's NNNN is its position: add a patch as the next number and a line at the end.
+0001-googlecalendar-retry-post-insert-patch.patch
+0002-next-15.5.28-image-optimizer-rce.patch
+0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch
+0004-cross-spawn-6.0.10-7.1.2-cve-2026-137199.patch
+0005-websocket-driver-0.8.3-cve-2026-140004.patch
+0006-runtime-dep-criticals-20261216.patch
+0007-next-auth-4.24-adapter-types.patch
+0008-shell-quote-1.11.0-cve-2026-102422.patch
