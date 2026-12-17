@@ -29,6 +29,9 @@ case "$FAKE_MODE" in
   throttle) echo "toomanyrequests: retry-after: 60" >&2; exit 1 ;;
   network) echo "Get \"https://ghcr.io/v2/\": dial tcp: lookup ghcr.io: no such host" >&2; exit 1 ;;
   crlf)    printf 'manifest unknown\r\n' >&2; exit 1 ;;
+  # xreview r2 on #13 point 2: the contract is the exact answer AFTER $( ) strips trailing LFs, not byte equality
+  lflf)    printf 'manifest unknown\n\n\n' >&2; exit 1 ;;
+  embedlf) printf 'manifest unknown\n\nmanifest unknown\n' >&2; exit 1 ;;
 esac
 FAKE
 chmod +x "$t/bin/docker"
@@ -49,6 +52,7 @@ case_ "timeout is not free: refused"               timeout false 2
 case_ "manifest unknown plus unauthorized: refused" mixed  false 2
 case_ "unauthorized plus manifest unknown: refused" mixed2 false 2
 case_ "mixed diagnostics refused even with force"   mixed  true  2
+case_ "mixed diagnostics, other order, with force"  mixed2 true  2
 case_ "'manifest unknownish' is not free"           suffix false 2
 case_ "'error: manifest unknown' is not free"       prefix false 2
 case_ "a case variant is not the measured answer"   upper  false 2
@@ -57,15 +61,19 @@ case_ "manifest unknown with rc 2: refused"         rc2    false 2
 case_ "throttling is not free: refused"             throttle false 2
 case_ "a network error is not free: refused"        network false 2
 case_ "a trailing CR is not the measured answer"    crlf   false 2
+case_ "trailing LFs are stripped: still free"       lflf   false 0
+case_ "an LF inside the answer is not free"         embedlf false 2
 out=$(PATH="$t/bin:$PATH" FAKE_MODE=missing FORCE_RETAG=false bash "$SUT" 2>&1); rc=$?
 if [ "$rc" = 2 ]; then echo "ok   no argument is a usage error (rc 2)"; else echo "FAIL no argument: rc $rc: $out"; fail=1; fi
 out=$(PATH="$t/bin:$PATH" FAKE_MODE=exists FORCE_RETAG=yes bash "$SUT" ghcr.io/jphein/calcom-arm64:v-test 2>&1); rc=$?
 if [ "$rc" = 2 ]; then echo "ok   FORCE_RETAG other than true/false is refused (rc 2)"; else echo "FAIL FORCE_RETAG=yes: rc $rc: $out"; fail=1; fi
 # xreview r1 on #13 finding 2 (Sen 00:16): two dispatches could both find a tag free and both push; the workflow holds
-# one build at a time (a top-level concurrency group, queued, never cancelled mid-push)
+# one build at a time (a top-level concurrency group, queued, never cancelled mid-push). xreview r2 point 4: the group
+# must be the CONSTANT name, since a per-run or per-ref group (any ${{ }} in it) would not serialize dispatches.
+# Known limit (r2 point 3): GitHub keeps one pending run per group, so a third dispatch can replace a queued second.
 wf=$here/workflows/build.yml
-if python3 -c 'import sys,yaml; c=yaml.safe_load(open(sys.argv[1])).get("concurrency"); sys.exit(0 if isinstance(c,dict) and c.get("group") and c.get("cancel-in-progress") is False else 1)' "$wf"; then
-  echo "ok   build.yml has a top-level concurrency group with cancel-in-progress: false"
-else echo "FAIL build.yml has no top-level concurrency group with cancel-in-progress: false"; fail=1; fi
+if python3 -c 'import sys,yaml; c=yaml.safe_load(open(sys.argv[1])).get("concurrency"); sys.exit(0 if isinstance(c,dict) and c.get("group") == "build-arm64-ghcr-push" and c.get("cancel-in-progress") is False else 1)' "$wf"; then
+  echo "ok   build.yml has the constant concurrency group build-arm64-ghcr-push with cancel-in-progress: false"
+else echo "FAIL build.yml concurrency is not the constant group build-arm64-ghcr-push with cancel-in-progress: false"; fail=1; fi
 [ "$fail" = 0 ] && echo "tag_free: all cases pass" || echo "tag_free: FAILED"
 exit $fail

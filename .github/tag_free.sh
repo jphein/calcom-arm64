@@ -19,7 +19,8 @@ if [ "$rc" = 0 ]; then
   echo "tag $ref already exists in the registry: refusing to overwrite it (dispatch with force_retag=true to replace it on purpose)" >&2
   exit 1
 fi
-# xreview r1 on #13 (Sen 00:16): the whole answer must be exactly the registry's missing-tag answer, not merely contain
+# xreview r1 on #13 (Sen 00:16): the whole answer must be exactly the registry's missing-tag answer (after $( ) strips
+# trailing LFs, xreview r2 point 2; an LF or CR inside it is not stripped and refuses), not merely contain
 # it: a phrase found next to another error ("manifest unknown" + "unauthorized"), inside a longer word, in another case,
 # for another ref or with another exit code is not evidence that this tag is free. Measured on ghcr.io 2026-12-17
 # 00:3x (familiar): a missing tag in a readable repository is exactly "manifest unknown", rc 1. "no such manifest: <ref>"
