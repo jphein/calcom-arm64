@@ -57,7 +57,7 @@ run("a scoped parent path key is read: @a/b/@xmldom/xmldom@^0.8.1 -> 0.7.13", 1,
 run("form-data as a PARENT is not a form-data pin", 0, {"form-data/combined-stream@^1.0.8": "1.0.8", "form-data@^4.0.0": "4.0.7"}, FD)
 run("another package ending in form-data is not form-data", 1, {"@x/form-data@^4.0.0": "4.0.7"}, FD)
 run("a range with spaces is refused", 1, with_("form-data@^4.0.0 || ^2.5.0", "4.0.7"), FD)
-run("an npm: alias value is refused", 1, with_("form-data@^4.0.0", "npm:form-data@4.0.7"), FD, says="not a plain x.y.z")
+run("an npm: alias value is refused", 1, with_("form-data@^4.0.0", "npm:form-data@4.0.7"), FD, says="through an npm: alias")
 run("a patch: value is refused", 1, with_("form-data@^4.0.0", "patch:form-data@4.0.7#./x.patch"), FD, says="not a plain x.y.z")
 run("a range that is not [~^]x.y.z is refused", 1, with_("form-data@^4.0.0", "4.0.7", drop=None) | {"form-data@4.x": "4.0.7"}, FD)
 run("a prerelease value is refused", 1, with_("form-data@^4.0.0", "4.0.7-rc.1"), FD, says="not a plain x.y.z")

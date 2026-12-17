@@ -15,6 +15,9 @@ For each resolutions key whose TARGET package (the last element of a `parent/chi
     lock_check.sh uses). A tilde is held to the major line too: "form-data@~2.3.2": "2.5.7" passes on purpose, since
     2.3.x has no release with the fix (CVE-2025-7783) and 2.5.7 is the same major.
   - a bare key ("form-data": "4.0.7", every consumer) cannot hold a line and is refused.
+  - any key or value that reaches a checked package through an npm: alias ("fd": "npm:form-data@4.0.7", or a key
+    "fd@npm:form-data@^2.5.0") is refused: its target is not the package, so the rules above would skip it, and the
+    lock would then show only the replacement's range (xreview r3 on #12, finding 1).
 Every <pkg> must be named by at least one key. Exit 0 when the check holds; 1 when it does not or the file cannot be
 read; 2 on a usage error.
 """
@@ -61,6 +64,12 @@ def main(argv):
                 bad = 1
             continue
         target, rng = m.group("target"), m.group("range")
+        aliased = [p for p in pkgs if f"npm:{p}@" in key or (isinstance(val, str) and f"npm:{p}@" in val)]
+        if aliased:
+            print(f"resolutions_check: {key!r} -> {val!r} reaches {aliased[0]} through an npm: alias; no line can be held",
+                  file=sys.stderr)
+            bad = 1
+            continue
         if target not in seen:
             continue
         seen[target] += 1
