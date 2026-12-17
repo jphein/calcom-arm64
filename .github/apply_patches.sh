@@ -36,6 +36,14 @@ if [ "$have" != "$listed" ]; then
   exit 1
 fi
 
+# xreview r2 on #12 (finding 4, Sen 07:5x): `find -name` lists a symlink too, and git apply follows it, so a listed
+# name could read a patch from outside <patch dir>. Every listed patch must be a regular file and not a symlink; the
+# names are basenames (the regex above), so with no symlink the file is inside <patch dir>.
+for name in "${want[@]}"; do
+  [ ! -L "$dir/$name" ] || die "$name is a symlink; a patch must be a regular file inside $dir"
+  [ -f "$dir/$name" ] || die "$name is not a regular file"
+done
+
 n=0
 for name in "${want[@]}"; do
   p=$(cd "$dir" && pwd)/$name
