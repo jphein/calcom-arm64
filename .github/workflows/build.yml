@@ -204,9 +204,9 @@ jobs:
           [[ "$RN" =~ ^[0-9]{2}(\.[0-9]+\.[0-9]+)?(-[a-z]+){0,2}$ ]] || { echo "runner_node must look like 22, 22-bookworm or 22.24.0-bookworm-slim" >&2; exit 1; }
           v=$(python3 -c 'import json;print(json.load(open("calcom/apps/web/package.json"))["version"])')
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "stamp=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"; echo "cal.com $v (docker tag $DT)"
-          # patches/README.md lists 6 patches; the tag suffix is -p<applied count>, so an applied count other than 5
-          # means a patch was skipped or a seventh landed without this line moving: refuse rather than mint -p5 or -p7
-          [ "${PC:-0}" = 6 ] || { echo "expected 6 patches applied (-p6), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
+          # patches/README.md lists 7 patches; the tag suffix is -p<applied count>, so an applied count other than 7
+          # means a patch was skipped or an eighth landed without this line moving: refuse rather than mint -p6 or -p8
+          [ "${PC:-0}" = 7 ] || { echo "expected 7 patches applied (-p7), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
           sfx=""; [ "$RN" != "18" ] && sfx="-node$RN"; [ "${PC:-0}" != "0" ] && sfx="$sfx-p$PC"; echo "suffix=$sfx" >> "$GITHUB_OUTPUT"
       - name: arm64 fixes to the unmodified Dockerfile (no source change)
         # 1st run 2026-11-03 (run 41682735370) failed at `yarn … @calcom/web run build` with "command not found: turbo":
