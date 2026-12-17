@@ -67,6 +67,8 @@ mk_set "$t/p-name" "0001-a b.patch"
 case_ "a name outside NNNN-<name>.patch is refused"         1 - "$(series "0001-a b.patch")" "$t/p-name"
 
 case_ "an empty series is refused"                          1 - "$(series '# nothing')" "$t/p-good"
+mkdir -p "$t/p-none"
+case_ "an empty series over an empty patch dir is refused"  1 - "$(series '# nothing')" "$t/p-none"
 case_ "a missing series file is refused"                    1 - "$t/no-such-series" "$t/p-good"
 
 # a refused run must not leave a partly patched tree behind it unnoticed: the stop is at the failing patch, and the

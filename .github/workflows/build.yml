@@ -91,14 +91,20 @@ jobs:
           git -C "$t/s" apply "$p6"; echo "0006 refuses the tree before 0005 and applies after it: series order holds"
           refuses "$t/s" "$p8" && { echo "0008 refuses the tree after 0006: its context is not 0006's" >&2; exit 1; }
           git -C "$t/s" apply "$p8"; echo "0008 refuses the tree before 0006 and applies after it: series order holds"; rm -rf "$t"
+      - name: the patch and lock gates' own tests (apply_patches.sh, lock_check.sh)
+        run: |
+          set -euo pipefail
+          bash ours/.github/test_apply_patches.sh
+          bash ours/.github/test_lock_check.sh
       - name: apply source patches
         id: patches
+        # xreview r1 on #12 (Sen 00:16): the old loop chained `apply --check && apply && n=$((n+1))`, and a failed link
+        # of an && list does not trip errexit, so a patch that stopped applying was skipped and only the count noticed;
+        # a missing patch plus an extra one still made 8. apply_patches.sh applies patches/series, an exact ordered
+        # inventory (NNNN = position, no gap, no file outside it), and stops at the first patch that does not apply.
         run: |
-          n=0
-          for p in "$GITHUB_WORKSPACE"/ours/patches/*.patch; do
-            [ -e "$p" ] || continue
-            git -C calcom apply --check "$p" && git -C calcom apply "$p" && n=$((n+1)) && echo "applied $(basename "$p")"
-          done
+          set -euo pipefail
+          n=$(bash ours/.github/apply_patches.sh ours/patches/series ours/patches calcom)
           echo "count=$n" >> "$GITHUB_OUTPUT"; echo "patches applied: $n"
       - name: refresh yarn.lock for the patched resolutions (patches 0002 and 0003 pin next and fast-xml-parser in package.json; the lock delta is computed here, never carried in a patch)
         # Order (xreview #7 r1, Sen 7224636332): (1) the step above applied every patch, 0002 being the package.json
@@ -168,35 +174,19 @@ jobs:
           echo "websocket-driver resolved: $(grep -c . <<<"$wsd") stanza(s), 0.8.3: $(cut -d' ' -f2- <<<"$wsd" | paste -sd';')"
           # patch 0006 (2026-12-16, realm-cloud finding 9985659f: trivy 0.75 CRITICALs with an in-line fix on the served p5 image).
           # Every stanza of each package below (read with 0005's stanza reader, generalised to a package name) must carry one
-          # of the allowed versions; a package with no stanza is an error. @babel/traverse is checked the other way round:
-          # its two old stanzas (7.17.3, 7.22.11) must be gone; the other five already resolve at or above the fix.
-          cat > "$RUNNER_TEMP/pkg-lock.awk" <<'AWK'
-          function flush(   n, i, d, hit) {
-            if (!inst) return
-            n = split(hdr, d, ", ")
-            hit = 0
-            for (i = 1; i <= n; i++) { gsub(/^"|"$|:$/, "", d[i]); if (index(d[i], pkg "@") == 1 || index(d[i], "@npm:" pkg "@") > 0) hit = 1 }
-            if (hit) { if (nver != 1) print "BADVER " nver " " hdr; else print ver " " hdr }
-          }
-          /^[^ \t#]/ { if ($0 !~ /:$/) { print "BADSHAPE " $0; next } flush(); hdr = $0; inst = 1; ver = ""; nver = 0; next }
-          inst && /^  version: / { ver = $2; nver++ }
-          END { flush() }
-          AWK
-          check6() {   # check6 <package> <allowed version>... : every stanza of <package> resolves to an allowed version
-            local pkg=$1; shift; local out bad
-            out=$(awk -v pkg="$pkg" -f "$RUNNER_TEMP/pkg-lock.awk" yarn.lock)
-            if grep -qE '^(BADVER|BADSHAPE) ' <<<"$out"; then echo "yarn.lock stanza the $pkg check cannot read:" >&2; grep -E '^(BADVER|BADSHAPE) ' <<<"$out" >&2; exit 1; fi
-            [ -n "$out" ] || { echo "yarn.lock has no $pkg stanza after the refresh" >&2; exit 1; }
-            bad=$(cut -d' ' -f1 <<<"$out" | grep -cvxF -f <(printf '%s\n' "$@") || true)
-            [ "$bad" = 0 ] || { echo "$bad $pkg stanza(s) outside $*:" >&2; printf '%s\n' "$out" >&2; exit 1; }
-            echo "$pkg resolved: $(grep -c . <<<"$out") stanza(s), versions $(cut -d' ' -f1 <<<"$out" | sort -u | paste -sd,)"
-          }
-          check6 next-auth 4.24.15; check6 handlebars 4.7.10; check6 pbkdf2 3.1.7; check6 cipher-base 1.0.7; check6 sha.js 2.4.12
-          check6 elliptic 6.6.1; check6 proxy-addr 2.0.8; check6 shell-quote 1.11.0; check6 i18next-fs-backend 2.6.13; check6 protobufjs 7.5.9
-          check6 form-data 2.5.7 3.0.6 4.0.7; check6 @xmldom/xmldom 0.7.13 0.8.15 0.9.8
-          bt=$(awk -v pkg=@babel/traverse -f "$RUNNER_TEMP/pkg-lock.awk" yarn.lock)
-          [ -n "$bt" ] && ! grep -qE '^(BADVER|BADSHAPE|7\.17\.3|7\.22\.11) ' <<<"$bt" || { echo "@babel/traverse: an old (7.17.3/7.22.11) or unreadable stanza survived:" >&2; printf '%s\n' "$bt" >&2; exit 1; }
-          echo "@babel/traverse resolved: versions $(cut -d' ' -f1 <<<"$bt" | sort -u | paste -sd,)"
+          # of the allowed versions; a package with no stanza is an error (.github/lock_check.sh, tested by
+          # test_lock_check.sh on stanzas of the real patched and unpatched locks). xreview r1 on #12 (Sen 00:16):
+          # form-data and xmldom carry one pin per line, so they are checked with `line`: each consumer's range must
+          # resolve on its own line (^4.0.0 can never be served 2.5.7). @babel/traverse is held to the fix floor of
+          # CVE-2023-45133 (7.23.2) on every stanza, not just kept off the two old versions it had.
+          L=$GITHUB_WORKSPACE/ours/.github/lock_check.sh
+          for x in "next-auth 4.24.15" "handlebars 4.7.10" "pbkdf2 3.1.7" "cipher-base 1.0.7" "sha.js 2.4.12" \
+                   "elliptic 6.6.1" "proxy-addr 2.0.8" "shell-quote 1.11.0" "i18next-fs-backend 2.6.13" "protobufjs 7.5.9"; do
+            bash "$L" yarn.lock exact $x
+          done
+          bash "$L" yarn.lock line form-data 2.5.7 3.0.6 4.0.7
+          bash "$L" yarn.lock line @xmldom/xmldom 0.7.13 0.8.15 0.9.8
+          bash "$L" yarn.lock floor @babel/traverse 7.23.2
       - name: cal.com version from the submodule
         id: ver
         env:

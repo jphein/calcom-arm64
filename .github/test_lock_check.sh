@@ -19,7 +19,7 @@ case_() {   # case_ <name> <expected rc> <lock> <mode> <args>...
 # mutant <name> <header ERE> <new version>: a copy of the patched lock whose first stanza matching the header gets
 # the new version
 mutant() {
-  awk -v re="$2" -v nv="$3" '/^[^ \t#]/ { inside = (!done && $0 ~ re); if (inside) done = 1 }
+  RE=$2 awk -v nv="$3" '/^[^ \t#]/ { inside = (!done && $0 ~ ENVIRON["RE"]); if (inside) done = 1 }
     inside && /^  version: / { print "  version: " nv; next } { print }' "$P" > "$t/$1"
   echo "$t/$1"
 }

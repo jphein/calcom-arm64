@@ -1,6 +1,6 @@
 # Source patches (fork-first)
 
-Applied to the cal.com checkout by the build workflow before the Docker build (`git apply`, in file order). Each patch
+Applied to the cal.com checkout by the build workflow before the Docker build (`git apply`, in the order of `patches/series`, which must list every patch here with NNNN = its position; `.github/apply_patches.sh` stops the build at the first patch that does not apply). Each patch
 is a fix we needed before upstream had it; every one is also opened upstream at calcom/cal.com and dropped here once a
 release carries it. The image tag gets a `-p<N>` suffix (N = patches applied) so a patched build never overwrites an
 unpatched tag.
