@@ -22,6 +22,13 @@ on:
 permissions:
   contents: read
   packages: write
+# xreview r1 on #13 (Sen 00:16): tag_free.sh checks before the build and again before the push, but two dispatches could
+# both find a tag free and both push, the second over the first. One build of this workflow runs at a time; a second
+# dispatch queues behind it (never cancelled mid-push) and its own checks then see the first one's tags. This serialises
+# builds of this repository only; a writer outside it would need registry-side immutability.
+concurrency:
+  group: build-arm64-ghcr-push
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
