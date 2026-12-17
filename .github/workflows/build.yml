@@ -71,8 +71,8 @@ jobs:
           }
           p2=$P/0002-next-15.5.28-image-optimizer-rce.patch; p3=$P/0003-fast-xml-parser-4.5.5-5.5.6-xml-cves.patch
           p4=$P/0004-cross-spawn-6.0.10-7.1.2-cve-2026-137199.patch; p5=$P/0005-websocket-driver-0.8.3-cve-2026-140004.patch
-          p6=$P/0006-runtime-dep-criticals-20261216.patch
-          for p in "$p3" "$p4" "$p5" "$p6"; do
+          p6=$P/0006-runtime-dep-criticals-20261216.patch; p8=$P/0008-shell-quote-1.11.0-cve-2026-102422.patch
+          for p in "$p3" "$p4" "$p5" "$p6" "$p8"; do
             refuses calcom "$p" || { echo "patch $(basename "$p") applies on the pristine tree: the series order is no longer enforced by the patches" >&2; exit 1; }
             echo "$(basename "$p" | cut -c1-4) refuses the pristine tree"
           done
@@ -87,7 +87,10 @@ jobs:
           refuses "$t/s" "$p6" || { echo "0006 applies after 0004, before 0005: the series order is not a property of the patches" >&2; exit 1; }
           git -C "$t/s" apply "$p5"; echo "0004 applies after 0003, 0005 applies after 0004: series order holds"
           refuses "$t/s" "$p6" && { echo "0006 refuses the tree after 0005: its context is not 0005's" >&2; exit 1; }
-          git -C "$t/s" apply "$p6"; echo "0006 refuses the tree before 0005 and applies after it: series order holds"; rm -rf "$t"
+          refuses "$t/s" "$p8" || { echo "0008 applies before 0006: the series order is not a property of the patches" >&2; exit 1; }
+          git -C "$t/s" apply "$p6"; echo "0006 refuses the tree before 0005 and applies after it: series order holds"
+          refuses "$t/s" "$p8" && { echo "0008 refuses the tree after 0006: its context is not 0006's" >&2; exit 1; }
+          git -C "$t/s" apply "$p8"; echo "0008 refuses the tree before 0006 and applies after it: series order holds"; rm -rf "$t"
       - name: apply source patches
         id: patches
         run: |
@@ -189,7 +192,7 @@ jobs:
             echo "$pkg resolved: $(grep -c . <<<"$out") stanza(s), versions $(cut -d' ' -f1 <<<"$out" | sort -u | paste -sd,)"
           }
           check6 next-auth 4.24.15; check6 handlebars 4.7.10; check6 pbkdf2 3.1.7; check6 cipher-base 1.0.7; check6 sha.js 2.4.12
-          check6 elliptic 6.6.1; check6 proxy-addr 2.0.8; check6 shell-quote 1.8.4; check6 i18next-fs-backend 2.6.13; check6 protobufjs 7.5.9
+          check6 elliptic 6.6.1; check6 proxy-addr 2.0.8; check6 shell-quote 1.11.0; check6 i18next-fs-backend 2.6.13; check6 protobufjs 7.5.9
           check6 form-data 2.5.7 3.0.6 4.0.7; check6 @xmldom/xmldom 0.7.13 0.8.15 0.9.8
           bt=$(awk -v pkg=@babel/traverse -f "$RUNNER_TEMP/pkg-lock.awk" yarn.lock)
           [ -n "$bt" ] && ! grep -qE '^(BADVER|BADSHAPE|7\.17\.3|7\.22\.11) ' <<<"$bt" || { echo "@babel/traverse: an old (7.17.3/7.22.11) or unreadable stanza survived:" >&2; printf '%s\n' "$bt" >&2; exit 1; }
@@ -204,9 +207,9 @@ jobs:
           [[ "$RN" =~ ^[0-9]{2}(\.[0-9]+\.[0-9]+)?(-[a-z]+){0,2}$ ]] || { echo "runner_node must look like 22, 22-bookworm or 22.24.0-bookworm-slim" >&2; exit 1; }
           v=$(python3 -c 'import json;print(json.load(open("calcom/apps/web/package.json"))["version"])')
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "stamp=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"; echo "cal.com $v (docker tag $DT)"
-          # patches/README.md lists 7 patches; the tag suffix is -p<applied count>, so an applied count other than 7
-          # means a patch was skipped or an eighth landed without this line moving: refuse rather than mint -p6 or -p8
-          [ "${PC:-0}" = 7 ] || { echo "expected 7 patches applied (-p7), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
+          # patches/README.md lists 8 patches; the tag suffix is -p<applied count>, so an applied count other than 8
+          # means a patch was skipped or a ninth landed without this line moving: refuse rather than mint -p7 or -p9
+          [ "${PC:-0}" = 8 ] || { echo "expected 8 patches applied (-p8), got ${PC:-0}; update this assertion with the series" >&2; exit 1; }
           sfx=""; [ "$RN" != "18" ] && sfx="-node$RN"; [ "${PC:-0}" != "0" ] && sfx="$sfx-p$PC"; echo "suffix=$sfx" >> "$GITHUB_OUTPUT"
       - name: arm64 fixes to the unmodified Dockerfile (no source change)
         # 1st run 2026-11-03 (run 41682735370) failed at `yarn … @calcom/web run build` with "command not found: turbo":
