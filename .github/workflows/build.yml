@@ -14,6 +14,11 @@ on:
         description: "node image for the RUNNER stage only (upstream pins node:18, EOL; 20-bookworm is the trial)"
         required: false
         default: "18"
+      force_retag:
+        description: "overwrite the version tag if it already exists in GHCR (default: refuse; a same-day rebuild with the same patch count mints the same tag)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   packages: write
@@ -234,6 +239,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: the version tag is free (fail fast, before the build; .github/tag_free.sh, its tests first)
+        # PR 12 (2026-12-17): the tag is v<version>-<UTC day><suffix> with suffix -p<applied patch count>, so a rebuild with
+        # the same count on the same day mints the same tag, and docker push silently replaced the scanned p7 image's tag.
+        # :latest moves by design and is not checked; every versioned tag is. The push step checks again right before push.
+        env:
+          TAG1: ghcr.io/jphein/calcom-arm64:v${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.stamp }}${{ steps.ver.outputs.suffix }}
+          SUFFIX: ${{ steps.ver.outputs.suffix }}
+          VER: ${{ steps.ver.outputs.version }}
+          FORCE_RETAG: ${{ inputs.force_retag }}
+          G: ${{ github.workspace }}/ours/.github
+        run: |
+          set -euo pipefail
+          bash "$G/test_tag_free.sh"
+          bash "$G/tag_free.sh" "$TAG1"
+          [ -n "$SUFFIX" ] || bash "$G/tag_free.sh" "ghcr.io/jphein/calcom-arm64:v$VER"
       - name: build linux/arm64 ONCE (loaded locally; the scanned image is the pushed image)
         uses: docker/build-push-action@v6
         with:
@@ -346,9 +366,12 @@ jobs:
           TAG1: ghcr.io/jphein/calcom-arm64:v${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.stamp }}${{ steps.ver.outputs.suffix }}
           SUFFIX: ${{ steps.ver.outputs.suffix }}
           VER: ${{ steps.ver.outputs.version }}
+          FORCE_RETAG: ${{ inputs.force_retag }}
+          G: ${{ github.workspace }}/ours/.github
         run: |
           set -euo pipefail
           test "$(docker image inspect calcom-arm64:gate --format '{{.Id}}')" = "$GATED_ID"
           tags=("$TAG1"); [ -z "$SUFFIX" ] && tags+=("ghcr.io/jphein/calcom-arm64:v$VER" "ghcr.io/jphein/calcom-arm64:latest")
+          for t in "${tags[@]}"; do [ "${t##*:}" = latest ] || bash "$G/tag_free.sh" "$t"; done   # again: another run may have pushed during the build
           for t in "${tags[@]}"; do docker tag calcom-arm64:gate "$t"; docker push "$t"; done
           docker image inspect "$TAG1" --format '{{.Id}} {{index .RepoDigests 0}}'
