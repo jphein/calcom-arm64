@@ -91,11 +91,12 @@ jobs:
           git -C "$t/s" apply "$p6"; echo "0006 refuses the tree before 0005 and applies after it: series order holds"
           refuses "$t/s" "$p8" && { echo "0008 refuses the tree after 0006: its context is not 0006's" >&2; exit 1; }
           git -C "$t/s" apply "$p8"; echo "0008 refuses the tree before 0006 and applies after it: series order holds"; rm -rf "$t"
-      - name: the patch and lock gates' own tests (apply_patches.sh, lock_check.sh)
+      - name: the patch and lock gates' own tests (apply_patches.sh, lock_check.sh, resolutions_check.py)
         run: |
           set -euo pipefail
           bash ours/.github/test_apply_patches.sh
           bash ours/.github/test_lock_check.sh
+          python3 ours/.github/test_resolutions_check.py
       - name: apply source patches
         id: patches
         # xreview r1 on #12 (Sen 00:16): the old loop chained `apply --check && apply && n=$((n+1))`, and a failed link

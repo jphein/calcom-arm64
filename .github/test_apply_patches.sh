@@ -66,6 +66,20 @@ case_ "a corrupt patch stops the run (rc 1)"                1 - "$(series 0001-a
 mk_set "$t/p-name" "0001-a b.patch"
 case_ "a name outside NNNN-<name>.patch is refused"         1 - "$(series "0001-a b.patch")" "$t/p-name"
 
+# xreview r2 on #12 (finding 4, Sen 07:5x): a listed name that is a symlink was counted and read by git apply, so a
+# patch could come from outside the patch dir; every listed patch must be a regular file, never a symlink
+mkdir -p "$t/outside"; cp "$t/b.patch" "$t/outside/evil.patch"
+mk_set "$t/p-symout" 0001-a.patch 0003-c.patch; ln -s "$t/outside/evil.patch" "$t/p-symout/0002-b.patch"
+case_ "a symlinked patch pointing outside the dir is refused" 1 - "$(series "${good[@]}")" "$t/p-symout"
+mk_set "$t/p-symrel" 0001-a.patch 0003-c.patch; ln -s ../outside/evil.patch "$t/p-symrel/0002-b.patch"
+case_ "a relative symlink out of the dir is refused"        1 - "$(series "${good[@]}")" "$t/p-symrel"
+mk_set "$t/p-symin" 0001-a.patch 0003-c.patch; cp "$t/b.patch" "$t/p-symin/b-body"; ln -s b-body "$t/p-symin/0002-b.patch"
+case_ "a symlinked patch inside the dir is refused too"     1 - "$(series "${good[@]}")" "$t/p-symin"
+mk_set "$t/p-dirent" 0001-a.patch 0003-c.patch; mkdir "$t/p-dirent/0002-b.patch"
+case_ "a directory named like a patch is refused"           1 - "$(series "${good[@]}")" "$t/p-dirent"
+s=$(mktemp "$t/series.XXXX"); printf '0001-a.patch\r\n0002-b.patch\r\n0003-c.patch\r\n' > "$s"
+case_ "a CRLF series is refused"                            1 - "$s" "$t/p-good"
+
 case_ "an empty series is refused"                          1 - "$(series '# nothing')" "$t/p-good"
 mkdir -p "$t/p-none"
 case_ "an empty series over an empty patch dir is refused"  1 - "$(series '# nothing')" "$t/p-none"
