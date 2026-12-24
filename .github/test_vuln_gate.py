@@ -37,7 +37,7 @@ fail = 0
 tmp = tempfile.mkdtemp()
 
 
-def run(name, want, s, base="", says=(), silent=(), raw=None, nofile=False):
+def run(name, want, s, base="", says=(), silent=(), raw=None, nofile=False, args=()):
     """says/silent: substrings the output must / must not hold. A refusal must be the script's own, never a traceback."""
     global fail
     sp, bp = os.path.join(tmp, "s.json"), os.path.join(tmp, "nofile.txt" if nofile else "b.txt")
@@ -46,7 +46,7 @@ def run(name, want, s, base="", says=(), silent=(), raw=None, nofile=False):
     if not nofile:
         with open(bp, "w", encoding="utf-8") as f:
             f.write(base)
-    r = subprocess.run([sys.executable, SUT, sp, bp, "--image-id", "sha256:abc"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, SUT, sp, bp, "--image-id", "sha256:abc", *args], capture_output=True, text=True)
     out = r.stdout + r.stderr
     why = []
     if "Traceback" in out:
@@ -92,6 +92,24 @@ run("a scan with no os-pkgs is refused", 2, scan(os_result=False))
 run("a scan with no lang-pkgs is refused", 2, scan(lang=False))
 run("a finding with no severity is refused", 2, scan({"VulnerabilityID": "CVE-2000-1", "PkgName": "tar"}))
 run("a finding with no package is refused", 2, scan({"VulnerabilityID": "CVE-2000-1", "Severity": "HIGH"}))
+
+# --fail-on: the workflow passes CRITICAL, so HIGH is reported and does not fail (lead 2026-12-24, HIGH burn-down is Flow
+# d6fa297b); without the flag both fail.
+CRIT = ("--fail-on", "CRITICAL")
+run("fail-on CRITICAL: a new CRITICAL fails", 1, scan(vuln()), says=("NEW: CVE-2000-1 tar CRITICAL",), args=CRIT)
+run("fail-on CRITICAL: a new HIGH is reported and passes", 0, scan(vuln(sev="HIGH")),
+    says=("HIGH (reported): CVE-2000-1 tar 6.2.1", "1 HIGH reported"), silent=("NEW:",), args=CRIT)
+run("fail-on CRITICAL: one line per HIGH pair, both versions on it", 0,
+    scan(vuln(sev="HIGH", ver="6.1.13"), vuln(sev="HIGH"), vuln("CVE-2000-2", sev="HIGH")),
+    says=("HIGH (reported): CVE-2000-1 tar 6.1.13,6.2.1", "2 HIGH reported"), args=CRIT)
+run("fail-on CRITICAL: an expired HIGH entry is reported and passes", 0, scan(vuln(sev="HIGH")), line(exp=-1),
+    says=("HIGH (reported): CVE-2000-1 tar",), silent=("EXPIRED:", "STALE"), args=CRIT)
+run("fail-on CRITICAL: an accepted HIGH entry is not stale and not in the reported count", 0, scan(vuln(sev="HIGH")), line(),
+    says=("accepted: CVE-2000-1 tar", "0 HIGH reported"), silent=("STALE",), args=CRIT)
+run("fail-on CRITICAL: an expired CRITICAL still fails", 1, scan(vuln()), line(exp=-1), says=("EXPIRED:",), args=CRIT)
+run("fail-on CRITICAL: a pair that is CRITICAL in any copy fails", 1, scan(vuln(sev="HIGH"), os_vulns=[vuln()]), args=CRIT)
+run("fail-on HIGH: a new HIGH fails", 1, scan(vuln(sev="HIGH")), says=("NEW: CVE-2000-1 tar HIGH",), args=("--fail-on", "HIGH"))
+run("an unknown --fail-on value is refused", 2, scan(), args=("--fail-on", "MEDIUM"))
 
 print("vuln_gate: all cases pass" if fail == 0 else "vuln_gate: FAILED")
 sys.exit(fail)
