@@ -1,0 +1,9 @@
+# Reviewed CRITICAL/HIGH findings accepted for now. The build fails on any other CRITICAL or HIGH (.github/vuln_gate.py).
+# One per line, reason required:
+#   <id> <package> exp:YYYY-MM-DD # reason
+# <id> and <package> are trivy's VulnerabilityID and PkgName. exp is at most 30 days after the build date; after it the
+# finding fails the build again, so re-judge it then. An entry the scan no longer holds prints STALE: remove it.
+# This file never allows a CISA-KEV finding: that is kev-allow.txt.
+# Every line added here is an acceptance of risk: add it in a reviewed PR, never to get a red build through.
+#
+# No entries yet (2026-12-24). Seed from the CRITICAL/HIGH findings of a scan of the built image, after review.

@@ -103,12 +103,13 @@ jobs:
           git -C "$t/s" apply "$p6"; echo "0006 refuses the tree before 0005 and applies after it: series order holds"
           refuses "$t/s" "$p8" && { echo "0008 refuses the tree after 0006: its context is not 0006's" >&2; exit 1; }
           git -C "$t/s" apply "$p8"; echo "0008 refuses the tree before 0006 and applies after it: series order holds"; rm -rf "$t"
-      - name: the patch and lock gates' own tests (apply_patches.sh, lock_check.sh, resolutions_check.py)
+      - name: the patch, lock and vuln gates' own tests (apply_patches.sh, lock_check.sh, resolutions_check.py, vuln_gate.py)
         run: |
           set -euo pipefail
           bash ours/.github/test_apply_patches.sh
           bash ours/.github/test_lock_check.sh
           python3 ours/.github/test_resolutions_check.py
+          python3 ours/.github/test_vuln_gate.py
       - name: apply source patches
         id: patches
         # xreview r1 on #12 (Sen 00:16): the old loop chained `apply --check && apply && n=$((n+1))`, and a failed link
@@ -329,7 +330,7 @@ jobs:
           set -euo pipefail
           docker run --rm --entrypoint /bin/sh -v "$GITHUB_WORKSPACE/_gate/.github/seed_image_check.sh:/seed_image_check.sh:ro" \
             calcom-arm64:gate /seed_image_check.sh
-      - name: KEV gate (fails on any CISA-KEV finding not in kev-allow.txt)
+      - name: KEV gate (CISA-KEV not in kev-allow.txt) and baseline gate (CRITICAL/HIGH not in vuln-baseline.txt)
         # 2026-11-07: v5.9.10-20261104 shipped next 15.5.4 (CVE-2025-55182, KEV) to a public host and was exploited within a day.
         env:
           TRIVY_VERSION: "0.75.0"
@@ -345,7 +346,7 @@ jobs:
           tar -xzf "$t/$asset" -C "$t" trivy
           "$t/trivy" --version
           img=$(docker image inspect calcom-arm64:gate --format '{{.Id}}')
-          "$t/trivy" image --quiet --scanners vuln --list-all-pkgs --format json -o "$t/scan.json" calcom-arm64:gate
+          "$t/trivy" image --quiet --scanners vuln --list-all-pkgs --ignorefile /dev/null --format json -o "$t/scan.json" calcom-arm64:gate
           curl -sSfL https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$t/kev.json"
           python3 _gate/.github/kev_gate.py "$t/scan.json" "$t/kev.json" _gate/kev-allow.txt --image-id "$img" --require-pkg next --require-min next=15.5.28 --require-class os-pkgs --require-class lang-pkgs --exclude-path '*/packages/platform/examples/*'
           # row 30a2aeb4 (Sen's round 1 on #9, 7318214352): enumerate EVERY node_modules/cross-spawn/package.json in the built
@@ -417,6 +418,9 @@ jobs:
           docker run --rm --user 0 --entrypoint /bin/bash -v "$t/wsd-enum.sh:/wsd-enum.sh:ro" calcom-arm64:gate /wsd-enum.sh
           hits=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for r in d["Results"] for v in (r.get("Vulnerabilities") or []) if v["VulnerabilityID"]=="CVE-2026-140004"))' "$t/scan.json")
           echo "scan: CVE-2026-140004 findings $hits"; [ "$hits" = 0 ] || exit 1
+          # Flow 25839e6b (xreview r1 on #12, finding 5): the gates above pass a new non-KEV CVE. Every CRITICAL/HIGH in the
+          # same scan must be an unexpired line of vuln-baseline.txt. Last, so the checks above still report when it fails.
+          python3 _gate/.github/vuln_gate.py "$t/scan.json" _gate/vuln-baseline.txt --image-id "$img"
           echo "GATED_ID=$img" >> "$GITHUB_ENV"
       - name: push the scanned image (re-tag, no rebuild)
         env:
