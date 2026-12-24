@@ -421,6 +421,8 @@ jobs:
           # Flow 25839e6b (xreview r1 on #12, finding 5): the gates above pass a new non-KEV CVE. Every CRITICAL in the same
           # scan must be an unexpired line of vuln-baseline.txt; HIGH is listed only (--fail-on HIGH once Flow d6fa297b is done).
           # Last, so the checks above still report when it fails.
+          # FLIP DATE 2027-01-09: change --fail-on CRITICAL below to --fail-on HIGH (HIGH burn-down Flow d6fa297b, due
+          # 2027-01-08). Nothing flips it by itself.
           python3 _gate/.github/vuln_gate.py "$t/scan.json" _gate/vuln-baseline.txt --image-id "$img" --fail-on CRITICAL
           echo "GATED_ID=$img" >> "$GITHUB_ENV"
       - name: push the scanned image (re-tag, no rebuild)
