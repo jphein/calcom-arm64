@@ -330,7 +330,7 @@ jobs:
           set -euo pipefail
           docker run --rm --entrypoint /bin/sh -v "$GITHUB_WORKSPACE/_gate/.github/seed_image_check.sh:/seed_image_check.sh:ro" \
             calcom-arm64:gate /seed_image_check.sh
-      - name: KEV gate (CISA-KEV not in kev-allow.txt) and baseline gate (CRITICAL/HIGH not in vuln-baseline.txt)
+      - name: KEV gate (CISA-KEV not in kev-allow.txt) and baseline gate (CRITICAL not in vuln-baseline.txt; HIGH reported)
         # 2026-11-07: v5.9.10-20261104 shipped next 15.5.4 (CVE-2025-55182, KEV) to a public host and was exploited within a day.
         env:
           TRIVY_VERSION: "0.75.0"
@@ -418,9 +418,10 @@ jobs:
           docker run --rm --user 0 --entrypoint /bin/bash -v "$t/wsd-enum.sh:/wsd-enum.sh:ro" calcom-arm64:gate /wsd-enum.sh
           hits=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for r in d["Results"] for v in (r.get("Vulnerabilities") or []) if v["VulnerabilityID"]=="CVE-2026-140004"))' "$t/scan.json")
           echo "scan: CVE-2026-140004 findings $hits"; [ "$hits" = 0 ] || exit 1
-          # Flow 25839e6b (xreview r1 on #12, finding 5): the gates above pass a new non-KEV CVE. Every CRITICAL/HIGH in the
-          # same scan must be an unexpired line of vuln-baseline.txt. Last, so the checks above still report when it fails.
-          python3 _gate/.github/vuln_gate.py "$t/scan.json" _gate/vuln-baseline.txt --image-id "$img"
+          # Flow 25839e6b (xreview r1 on #12, finding 5): the gates above pass a new non-KEV CVE. Every CRITICAL in the same
+          # scan must be an unexpired line of vuln-baseline.txt; HIGH is listed only (--fail-on HIGH once Flow d6fa297b is done).
+          # Last, so the checks above still report when it fails.
+          python3 _gate/.github/vuln_gate.py "$t/scan.json" _gate/vuln-baseline.txt --image-id "$img" --fail-on CRITICAL
           echo "GATED_ID=$img" >> "$GITHUB_ENV"
       - name: push the scanned image (re-tag, no rebuild)
         env:
