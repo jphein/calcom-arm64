@@ -1,0 +1,13 @@
+# Reviewed findings accepted for now. The build fails on any other CRITICAL; HIGH is only reported (.github/vuln_gate.py).
+# One per line, reason required:
+#   <id> <package> exp:YYYY-MM-DD # reason
+# <id> and <package> are trivy's VulnerabilityID and PkgName. exp is at most 30 days after the build date; after it the
+# finding fails the build again, so re-judge it then. An entry the scan no longer holds prints STALE: remove it.
+# This file never allows a CISA-KEV finding: that is kev-allow.txt.
+# Every line added here is an acceptance of risk: add it in a reviewed PR, never to get a red build through.
+#
+# Seeded 2026-12-24 from a scan of p8 sha256:642f5827 (run 50190445252). Reasons condensed from the review of these
+# three on 2026-12-16; evidence: PR 12 comment 7791535313, taken on p8 sha256:862ed27d.
+CVE-2026-59873 tar exp:2027-01-16 # fixed only in tar 7.x, which cacache/node-gyp/sqlite3 do not accept; install/build time only, never on a request path
+CVE-2026-126837 mongodb exp:2027-01-16 # exact pin by @boxyhq/saml-jackson, fixed only in 7.x; loaded but never connected (Cal.com sets the jackson engine to sql)
+CVE-2023-45853 zlib1g exp:2027-01-16 # no bookworm fix; the flaw is in MiniZip, which the image does not ship
